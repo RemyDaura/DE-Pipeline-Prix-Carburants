@@ -7,4 +7,6 @@ RUN pip install --no-cache-dir -r requirements-ingestion.txt
 
 COPY ingestion/ ingestion/
 
-CMD ["python", "-m", "ingestion.extraire"]
+# Extraction puis chargement dans BigQuery : c'est ce que lance le job Cloud Run.
+# Les identifiants Google viennent du compte de service du job, pas d'un fichier de clé.
+CMD ["sh", "-c", "python -m ingestion.extraire && python -m ingestion.charger"]

@@ -8,3 +8,8 @@ output "compte_de_service" {
   description = "Compte de service utilisé par le pipeline"
   value       = google_service_account.pipeline_github.email
 }
+
+output "registre_images" {
+  description = "Adresse du registre Docker, à utiliser pour nommer l'image"
+  value       = "${var.region}-docker.pkg.dev/${var.projet}/${google_artifact_registry_repository.images.repository_id}"
+}
