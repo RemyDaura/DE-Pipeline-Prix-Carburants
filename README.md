@@ -94,7 +94,7 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 - **Les calculs sont faits dans l'entrepôt, pas dans l'outil de visualisation.** Les moyennes nationales et les écarts au national sont calculés dans dbt, à partir des sommes exactes, pour éviter les erreurs d'arrondi et les moyennes de moyennes.
 - **Les règles métier sont paramétrables.** Le seuil de 30 jours est une variable dbt (`jours_max_depuis_maj` dans `dbt_project.yml`).
 - **L'infrastructure est décrite en code.** Les datasets BigQuery, le compte de service du pipeline et ses deux rôles sont décrits avec Terraform (`terraform/`). Créés d'abord à la main, ils ont été importés sans être recréés : `terraform plan` confirme que le code et le cloud sont identiques. Les datasets et le compte de service sont protégés contre toute destruction (`prevent_destroy`).
-- **Aucun secret dans le dépôt.** En local, l'authentification passe par gcloud, sans fichier de clé. Dans GitHub Actions, la clé d'un compte de service limité à BigQuery est stockée dans les secrets du dépôt.
+- **Aucune clé, nulle part.** En local, l'authentification passe par gcloud. Dans GitHub Actions, elle passe par Workload Identity Federation : à chaque run, GitHub fournit un jeton signé que Google échange contre un accès temporaire (une heure) au compte de service du pipeline, limité à BigQuery. Seuls les runs de ce dépôt, sur la branche `main`, sont acceptés. L'ancienne clé du compte de service a été supprimée.
 - **Couverture** : les données disponibles couvrent 96 départements métropolitains.
 - **Un déclencheur externe.** Le planificateur intégré de GitHub Actions ne lançait pas les runs programmés de ce dépôt (aucun run en plus d'une heure de test, avec un workflow valide). Le pipeline est donc déclenché chaque matin par cron-job.org, via l'API GitHub, avec un jeton limité au lancement des workflows de ce seul dépôt.
 ## Structure du dépôt
@@ -114,7 +114,7 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 │   ├── models/marts/                Tables du tableau de bord
 │   └── tests/                       Tests SQL sur mesure
 ├── ci/profiles.yml                  Profil dbt de GitHub Actions (sans secret)
-├── terraform/                       Infrastructure Google Cloud : datasets, compte de service, droits
+├── terraform/                       Infrastructure Google Cloud : datasets, compte de service, droits, connexion sans clé
 ├── Dockerfile                       Image de l'ingestion
 ├── requirements-ingestion.txt       Dépendances de l'ingestion
 └── requirements.txt                 Dépendances complètes (ingestion, tests, dbt)
@@ -157,7 +157,6 @@ docker run --rm -v "$(pwd)/data:/app/data" carburants-ingestion
 
 ## Prochaines étapes
 
-- Remplacer la clé du compte de service par Workload Identity Federation, pour une authentification sans aucune clé stockée.
 - Faire tourner l'ingestion sur Cloud Run Jobs avec l'image Docker, déclenchée par Cloud Scheduler.
 - Ajouter un assistant qui répond en langage naturel aux questions sur les prix, en générant du SQL sur les marts.
 
