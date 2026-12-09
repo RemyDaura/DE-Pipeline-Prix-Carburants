@@ -61,7 +61,7 @@ Le graphe des modèles dbt, généré par `dbt docs` :
 
 ## Stack
 
-Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · GitHub Actions · Docker · Data Studio · ruff
+Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · GitHub Actions · Docker · Terraform · Data Studio · ruff
 
 ## Qualité des données
 
@@ -93,6 +93,7 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 - **La table brute garde tout.** Si le pipeline tourne deux fois le même jour, les deux relevés sont conservés, et c'est la couche staging qui ne garde que le plus récent. Rien n'est jamais modifié ni supprimé à la main.
 - **Les calculs sont faits dans l'entrepôt, pas dans l'outil de visualisation.** Les moyennes nationales et les écarts au national sont calculés dans dbt, à partir des sommes exactes, pour éviter les erreurs d'arrondi et les moyennes de moyennes.
 - **Les règles métier sont paramétrables.** Le seuil de 30 jours est une variable dbt (`jours_max_depuis_maj` dans `dbt_project.yml`).
+- **L'infrastructure est décrite en code.** Les datasets BigQuery, le compte de service du pipeline et ses deux rôles sont décrits avec Terraform (`terraform/`). Créés d'abord à la main, ils ont été importés sans être recréés : `terraform plan` confirme que le code et le cloud sont identiques. Les datasets et le compte de service sont protégés contre toute destruction (`prevent_destroy`).
 - **Aucun secret dans le dépôt.** En local, l'authentification passe par gcloud, sans fichier de clé. Dans GitHub Actions, la clé d'un compte de service limité à BigQuery est stockée dans les secrets du dépôt.
 - **Couverture** : les données disponibles couvrent 96 départements métropolitains.
 - **Un déclencheur externe.** Le planificateur intégré de GitHub Actions ne lançait pas les runs programmés de ce dépôt (aucun run en plus d'une heure de test, avec un workflow valide). Le pipeline est donc déclenché chaque matin par cron-job.org, via l'API GitHub, avec un jeton limité au lancement des workflows de ce seul dépôt.
@@ -113,6 +114,7 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 │   ├── models/marts/                Tables du tableau de bord
 │   └── tests/                       Tests SQL sur mesure
 ├── ci/profiles.yml                  Profil dbt de GitHub Actions (sans secret)
+├── terraform/                       Infrastructure Google Cloud : datasets, compte de service, droits
 ├── Dockerfile                       Image de l'ingestion
 ├── requirements-ingestion.txt       Dépendances de l'ingestion
 └── requirements.txt                 Dépendances complètes (ingestion, tests, dbt)
@@ -130,7 +132,10 @@ source .venv/bin/activate          # Windows : .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
 gcloud auth application-default login
-bq --location=EU mk --dataset VOTRE_PROJET:raw
+cd terraform
+terraform init
+terraform apply -var="projet=VOTRE_PROJET"   # datasets raw, analytics, dbt_dev et compte de service
+cd ..
 export GCP_PROJECT_ID=VOTRE_PROJET # Windows : $env:GCP_PROJECT_ID = "VOTRE_PROJET"
 
 python -m pytest

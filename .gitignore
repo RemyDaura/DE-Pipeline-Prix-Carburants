@@ -231,3 +231,9 @@ secrets/
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/
+# Terraform : état local et fournisseurs téléchargés (le .terraform.lock.hcl, lui, est versionné)
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfplan
+terraform/crash.log
