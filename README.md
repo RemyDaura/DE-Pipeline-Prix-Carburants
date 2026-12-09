@@ -52,7 +52,7 @@ flowchart LR
 | Orchestration | GitHub Actions + cron-job.org | Lance tests, ingestion, chargement et dbt chaque matin à 6 h 17, déclenché par un service externe via l'API GitHub |
 | Conteneur | Docker | Image légère de l'ingestion, qui tourne à l'identique sur n'importe quelle machine |
 | Restitution | Data Studio | Tableau de bord public en 3 pages |
-| Publication | Python + GitHub Pages | Calcule le relevé du jour (moyennes France et Bouches-du-Rhône, nombre de tests passés), vérifie son contrat de données, puis le publie avec la documentation dbt |
+| Publication | Python + GitHub Pages | Calcule le relevé du jour et l'historique des 30 derniers jours (moyennes France et Bouches-du-Rhône), compte les tests passés, vérifie le contrat de données, puis publie le tout avec la documentation dbt |
 
 
 Le graphe des modèles dbt, généré par `dbt docs` :
@@ -67,7 +67,7 @@ Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 �
 
 La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeline avant que des données fausses n'arrivent dans le tableau de bord.
 
-**Tests Python (pytest)** : sélection des colonnes, aplatissement des champs imbriqués, arrêt immédiat si la source supprime une colonne ; pour le relevé publié, comptage des tests dbt, ordre des carburants et contrat de données (prix entre 0,30 et 4,00 €, aucun carburant manquant). Le code est aussi vérifié par le linter `ruff` à chaque run.
+**Tests Python (pytest)** : sélection des colonnes, aplatissement des champs imbriqués, arrêt immédiat si la source supprime une colonne ; pour le relevé publié, comptage des tests dbt, ordre des carburants et contrat de données (prix entre 0,30 et 4,00 €, aucun carburant manquant, historique trié qui se termine le jour du relevé). Le code est aussi vérifié par le linter `ruff` à chaque run.
 
 **Tests dbt** (15 tests) :
 

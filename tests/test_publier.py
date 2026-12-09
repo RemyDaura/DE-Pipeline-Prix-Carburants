@@ -5,6 +5,7 @@ import pytest
 from ingestion.publier import (
     CARBURANTS,
     compter_tests,
+    construire_historique,
     construire_releve,
     verifier_releve,
 )
@@ -59,3 +60,49 @@ def test_prix_hors_bornes_ou_absent_detecte():
     lignes[1]["bouches_du_rhone"] = None  # aucune station dans le 13
     releve = construire_releve(lignes, 9800, TESTS_OK, "2026-11-06T05:20:00+00:00")
     assert len(verifier_releve(releve)) == 2
+
+
+def releve_avec_historique(jours):
+    """Relevé du dernier des jours donnés, avec l'historique de tous ces jours."""
+    lignes = [ligne for jour in jours for ligne in lignes_du_mart(jour)]
+    return construire_releve(
+        lignes_du_mart(jours[-1]),
+        9800,
+        TESTS_OK,
+        "2026-11-06T05:20:00+00:00",
+        historique=construire_historique(lignes),
+    )
+
+
+def test_historique_trie_par_jour_avec_carburant_manquant_vide():
+    lignes = lignes_du_mart(date(2026, 11, 6)) + [
+        ligne for ligne in lignes_du_mart(date(2026, 11, 5)) if ligne["carburant"] != "E85"
+    ]
+    historique = construire_historique(lignes)
+    assert [bloc["jour"] for bloc in historique] == ["2026-11-05", "2026-11-06"]
+    assert [c["code"] for c in historique[0]["carburants"]] == list(CARBURANTS)
+    assert historique[0]["carburants"][-1] == {"code": "e85", "france": None, "bouches_du_rhone": None}
+
+
+def test_releve_avec_historique_conforme():
+    releve = releve_avec_historique([date(2026, 11, 4), date(2026, 11, 5), date(2026, 11, 6)])
+    assert len(releve["historique"]) == 3
+    assert verifier_releve(releve) == []
+
+
+def test_historique_qui_ne_finit_pas_le_jour_du_releve():
+    releve = releve_avec_historique([date(2026, 11, 5), date(2026, 11, 6)])
+    releve["historique"].pop()
+    assert len(verifier_releve(releve)) == 1
+
+
+def test_historique_prix_hors_bornes_detecte():
+    releve = releve_avec_historique([date(2026, 11, 5), date(2026, 11, 6)])
+    releve["historique"][0]["carburants"][0]["france"] = 0.0
+    assert len(verifier_releve(releve)) == 1
+
+
+def test_historique_qui_contredit_le_releve_du_jour():
+    releve = releve_avec_historique([date(2026, 11, 5), date(2026, 11, 6)])
+    releve["carburants"][0]["france"] = 1.8
+    assert len(verifier_releve(releve)) == 1
