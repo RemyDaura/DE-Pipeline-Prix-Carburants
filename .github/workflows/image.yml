@@ -41,8 +41,15 @@ jobs:
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
 
-      # Deux étiquettes : le commit exact (traçabilité) et latest (utilisée par le job)
+      # Deux étiquettes : le commit exact (traçabilité) et latest.
+      # --provenance=false : une seule version par construction dans le registre.
       - name: Construire et publier l'image
         run: |
-          docker build -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
+          docker build --provenance=false -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
           docker push --all-tags "$IMAGE"
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      # Le job Cloud Run utilise désormais l'image de ce commit
+      - name: Déployer l'image sur le job Cloud Run
+        run: gcloud run jobs update ingestion --region europe-west1 --image "$IMAGE:${{ github.sha }}"

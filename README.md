@@ -28,7 +28,7 @@ Ce projet transforme ce flux en un historique fiable et testé, pour répondre �
 
 ```mermaid
 flowchart LR
-    A[API data.economie.gouv.fr] --> B[Python : extraire.py]
+    A[API data.economie.gouv.fr] --> B[Cloud Run Job : extraire.py + charger.py]
     B --> C[Fichier Parquet]
     C --> D[(BigQuery : raw)]
     D --> E[dbt : staging]
@@ -38,8 +38,8 @@ flowchart LR
     G --> J[publier.py : releve.json]
     J --> K[GitHub Pages : relevé et docs dbt]
     K --> L[Portfolio]
-    I[GitHub Actions, chaque matin] -.-> B
-    I -.-> E
+    S[Cloud Scheduler, 6 h 00] -.-> B
+    I[GitHub Actions, 6 h 17] -.-> E
 ```
 
 | Étape | Outil | Ce qu'elle fait |
@@ -49,8 +49,9 @@ flowchart LR
 | Staging | dbt (vue) | Garde le dernier relevé du jour par station, passe à une ligne par station et par carburant, convertit les types, complète les départements manquants |
 | Intermediate | dbt (vue) | Étiquette chaque prix : récent ou périmé, normal ou suspect |
 | Marts | dbt (tables) | Prix par jour, département et carburant ; classement des stations des Bouches-du-Rhône |
-| Orchestration | GitHub Actions + cron-job.org | Lance tests, ingestion, chargement et dbt chaque matin à 6 h 17, déclenché par un service externe via l'API GitHub |
-| Conteneur | Docker | Image légère de l'ingestion, qui tourne à l'identique sur n'importe quelle machine |
+| Exécution de l'ingestion | Cloud Run Jobs + Cloud Scheduler | Lance l'image Docker de l'ingestion chaque matin à 6 h, sous un compte de service limité à BigQuery, avec une nouvelle tentative en cas d'échec |
+| Transformation et publication | GitHub Actions + cron-job.org | Lance tests, dbt et publication chaque matin à 6 h 17, déclenché par un service externe via l'API GitHub ; le test de fraîcheur de dbt signale une ingestion manquée |
+| Conteneur | Docker + Artifact Registry | Image de l'ingestion, reconstruite par GitHub Actions à chaque changement de code puis déployée sur le job Cloud Run |
 | Restitution | Data Studio | Tableau de bord public en 3 pages |
 | Publication | Python + GitHub Pages | Calcule le relevé du jour et l'historique des 30 derniers jours (moyennes France et Bouches-du-Rhône), compte les tests passés, vérifie le contrat de données, puis publie le tout avec la documentation dbt |
 
@@ -61,7 +62,7 @@ Le graphe des modèles dbt, généré par `dbt docs` :
 
 ## Stack
 
-Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · GitHub Actions · Docker · Terraform · Data Studio · ruff
+Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · Cloud Run Jobs · Cloud Scheduler · Artifact Registry · GitHub Actions · Docker · Terraform · Data Studio · ruff
 
 ## Qualité des données
 
@@ -89,7 +90,8 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 
 ## Choix techniques et limites
 
-- **BigQuery en mode bac à sable (gratuit, sans carte bancaire).** Conséquences : chargement par load job (le streaming et le DML sont interdits), marts recréés en entier à chaque run plutôt qu'en incrémental (`MERGE` est interdit), et un historique glissant d'environ 60 jours, car les partitions expirent automatiquement.
+- **Conçu pour le bac à sable BigQuery (gratuit, sans carte bancaire).** Conséquences : chargement par load job (le streaming et le DML sont interdits), marts recréés en entier à chaque run plutôt qu'en incrémental (`MERGE` est interdit), et un historique glissant d'environ 60 jours, car les partitions expirent automatiquement.
+- **Un coût surveillé.** Cloud Run et Cloud Scheduler demandent un compte de facturation, ajouté pour cette étape. Le pipeline reste dans les offres gratuites (un seul job planifié, une exécution courte par jour, un registre qui ne garde que les 3 dernières images), et une alerte de budget prévient par mail dès le premier centime. Les choix du bac à sable sont conservés : la partie BigQuery et dbt fonctionne toujours sur un projet sans carte.
 - **La table brute garde tout.** Si le pipeline tourne deux fois le même jour, les deux relevés sont conservés, et c'est la couche staging qui ne garde que le plus récent. Rien n'est jamais modifié ni supprimé à la main.
 - **Les calculs sont faits dans l'entrepôt, pas dans l'outil de visualisation.** Les moyennes nationales et les écarts au national sont calculés dans dbt, à partir des sommes exactes, pour éviter les erreurs d'arrondi et les moyennes de moyennes.
 - **Les règles métier sont paramétrables.** Le seuil de 30 jours est une variable dbt (`jours_max_depuis_maj` dans `dbt_project.yml`).
@@ -101,7 +103,8 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 
 ```text
 .
-├── .github/workflows/pipeline.yml   Orchestration quotidienne
+├── .github/workflows/pipeline.yml   Tests, dbt et publication, chaque matin
+├── .github/workflows/image.yml      Construction de l'image d'ingestion et déploiement sur Cloud Run
 ├── ingestion/
 │   ├── explorer.py                  Aperçu des champs de l'API
 │   ├── extraire.py                  Téléchargement et écriture Parquet
@@ -114,8 +117,8 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 │   ├── models/marts/                Tables du tableau de bord
 │   └── tests/                       Tests SQL sur mesure
 ├── ci/profiles.yml                  Profil dbt de GitHub Actions (sans secret)
-├── terraform/                       Infrastructure Google Cloud : datasets, compte de service, droits, connexion sans clé
-├── Dockerfile                       Image de l'ingestion
+├── terraform/                       Infrastructure Google Cloud : datasets, comptes de service, connexion sans clé, Cloud Run, planification
+├── Dockerfile                       Image de l'ingestion (extraction puis chargement)
 ├── requirements-ingestion.txt       Dépendances de l'ingestion
 └── requirements.txt                 Dépendances complètes (ingestion, tests, dbt)
 ```
@@ -148,16 +151,20 @@ dbt build
 
 Le profil dbt local (`~/.dbt/profiles.yml`) se crée avec `dbt init` : méthode `oauth`, dataset `dbt_dev`, location `EU`.
 
-Avec Docker, pour l'ingestion seule :
+Avec Docker, pour l'ingestion seule (extraction puis chargement, avec les identifiants gcloud locaux) :
 
 ```bash
 docker build -t carburants-ingestion .
-docker run --rm -v "$(pwd)/data:/app/data" carburants-ingestion
+docker run --rm -e GCP_PROJECT_ID=VOTRE_PROJET \
+  -e GOOGLE_APPLICATION_CREDENTIALS=/adc.json \
+  -v "$HOME/.config/gcloud/application_default_credentials.json:/adc.json:ro" \
+  carburants-ingestion
 ```
+
+En production, la même image tourne sur Cloud Run : `gcloud run jobs execute ingestion --region europe-west1 --wait` la lance à la demande.
 
 ## Prochaines étapes
 
-- Faire tourner l'ingestion sur Cloud Run Jobs avec l'image Docker, déclenchée par Cloud Scheduler.
 - Ajouter un assistant qui répond en langage naturel aux questions sur les prix, en générant du SQL sur les marts.
 
 ## Source des données
