@@ -3,9 +3,9 @@ carburants:
   outputs:
     ci:
       type: bigquery
-      method: service-account
+      # Identifiants fournis par google-github-actions/auth (Workload Identity Federation, sans clé)
+      method: oauth
       project: "{{ env_var('GCP_PROJECT_ID') }}"
-      keyfile: "{{ env_var('GOOGLE_APPLICATION_CREDENTIALS') }}"
       dataset: analytics
       location: EU
       threads: 4

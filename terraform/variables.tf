@@ -21,3 +21,9 @@ variable "expiration_ms" {
   type        = number
   default     = 5184000000
 }
+
+variable "depot_github" {
+  description = "Seul dépôt GitHub autorisé à se connecter au projet (propriétaire/nom)"
+  type        = string
+  default     = "RemyDaura/DE-Pipeline-Prix-Carburants"
+}
