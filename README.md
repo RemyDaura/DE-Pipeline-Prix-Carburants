@@ -4,7 +4,7 @@
 
 Pipeline de données automatisé qui récupère chaque matin les prix des carburants des ~9 800 stations-service françaises, les charge dans BigQuery, les nettoie et les teste avec dbt, puis les publie dans un tableau de bord Data Studio.
 
-**[Voir le tableau de bord](https://datastudio.google.com/reporting/77d153bb-1926-4ad1-a366-4deee23bc762)** - mis à jour chaque jour vers 6 h 30.
+**[Voir le tableau de bord](https://datastudio.google.com/reporting/76b146b3-b6c1-4359-906d-bba1da4dfc40)** - mis à jour chaque jour vers 6 h 30.
 
 Le pipeline publie aussi chaque matin la [documentation dbt](https://remydaura.github.io/DE-Pipeline-Prix-Carburants/) et un [relevé du jour](https://remydaura.github.io/DE-Pipeline-Prix-Carburants/releve.json), affiché sur la page d'accueil de [mon portfolio](https://remydaura.github.io).
 
