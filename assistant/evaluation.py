@@ -148,9 +148,12 @@ def chiffres_cites(reference: list[dict], texte: str) -> bool:
                 ecrit = f"{float(valeur):.3f}"
                 if ecrit not in texte and ecrit.replace(".", ",") not in texte:
                     return False
-            elif isinstance(valeur, int) and not isinstance(valeur, bool):
-                if str(valeur) not in texte:
-                    return False
+            elif (
+                isinstance(valeur, int)
+                and not isinstance(valeur, bool)
+                and str(valeur) not in texte
+            ):
+                return False
     return True
 
 
