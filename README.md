@@ -35,6 +35,7 @@ flowchart LR
     E --> F[dbt : intermediate]
     F --> G[dbt : marts]
     G --> H[Data Studio]
+    G --> M[Assistant Gemini : questions en français]
     G --> J[publier.py : releve.json]
     J --> K[GitHub Pages : relevé et docs dbt]
     K --> L[Portfolio]
@@ -60,9 +61,34 @@ Le graphe des modèles dbt, généré par `dbt docs` :
 
 ![Lignage dbt](docs/lineage.png)
 
+## Assistant en langage naturel
+
+Une commande répond en français aux questions sur les prix, en générant du SQL sur les marts :
+
+```text
+$ python -m assistant "Quel est le gazole le moins cher à Marseille aujourd'hui ?" --sql
+Le prix du gazole le moins cher à Marseille est de 1,812 € par litre. Ce tarif est constaté
+pour la journée du 17 décembre 2026 dans plusieurs stations situées notamment chemin du Roy
+d'Espagne, boulevard Schloesing, avenue de Mazargues et boulevard Paul Claudel.
+
+--- SQL (1 tentative(s), 4 lignes) ---
+SELECT jour, id_station, adresse, cp, ville, ROUND(prix, 3) AS prix
+FROM `carburants-pipeline.analytics.mart_stations_13`
+WHERE jour = (SELECT MAX(jour) FROM ...) AND carburant = 'Gazole'
+  AND LOWER(ville) = 'marseille' AND prix = (SELECT MIN(prix) FROM ... )
+```
+
+1. **Le modèle propose le SQL.** Gemini (`gemini-3.1-flash-lite`) reçoit la description des deux marts, construite à partir de leur vrai schéma BigQuery, des carburants existants et des jours disponibles. Une question hors sujet est refusée avec une explication.
+2. **Le code contrôle ce SQL avant de l'exécuter** (`assistant/garde_fous.py`, analysé avec sqlglot) : une seule requête, en lecture seule, uniquement sur les deux marts, au plus 100 lignes. BigQuery refuse en plus toute requête qui lirait plus de 100 Mo. Une requête refusée ou en erreur est renvoyée au modèle, avec l'erreur, pour une seconde tentative.
+3. **Le modèle rédige la réponse** à partir des seules lignes obtenues, sans compléter avec ses connaissances. Si la rédaction échoue, les résultats bruts sont affichés.
+
+**Évaluation** (`python -m assistant.evaluation`, rapport dans [`docs/evaluation_assistant.md`](docs/evaluation_assistant.md)) : 16 questions, dont 3 à refuser (hors sujet, ou demande de suppression d'une table). Les prix changeant chaque jour, chaque question a une requête de référence écrite à la main, exécutée au même moment que celle du modèle, et les deux résultats doivent être identiques. Résultat au 17 décembre 2026 : **13 requêtes justes sur 13, 3 refus sur 3, et 13 réponses sur 13 qui citent les bons chiffres**.
+
+L'évaluation a déjà servi : elle a révélé une consigne fausse (la colonne `rang` classe tout le département, pas une ville) et une requête de référence fausse (un `LIMIT 3` qui coupait deux départements ex aequo, là où le modèle les gardait tous les deux).
+
 ## Stack
 
-Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · Cloud Run Jobs · Cloud Scheduler · Artifact Registry · GitHub Actions · Docker · Terraform · Data Studio · ruff
+Python 3.12 · pandas · pyarrow · pytest · Google BigQuery · dbt Core 1.12 · Gemini (Vertex AI) · sqlglot · Cloud Run Jobs · Cloud Scheduler · Artifact Registry · GitHub Actions · Docker · Terraform · Data Studio · ruff
 
 ## Qualité des données
 
@@ -97,6 +123,7 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 - **Les règles métier sont paramétrables.** Le seuil de 30 jours est une variable dbt (`jours_max_depuis_maj` dans `dbt_project.yml`).
 - **L'infrastructure est décrite en code.** Les datasets BigQuery, le compte de service du pipeline et ses deux rôles sont décrits avec Terraform (`terraform/`). Créés d'abord à la main, ils ont été importés sans être recréés : `terraform plan` confirme que le code et le cloud sont identiques. Les datasets et le compte de service sont protégés contre toute destruction (`prevent_destroy`).
 - **Aucune clé, nulle part.** En local, l'authentification passe par gcloud. Dans GitHub Actions, elle passe par Workload Identity Federation : à chaque run, GitHub fournit un jeton signé que Google échange contre un accès temporaire (une heure) au compte de service du pipeline, limité à BigQuery. Seuls les runs de ce dépôt, sur la branche `main`, sont acceptés. L'ancienne clé du compte de service a été supprimée.
+- **Le modèle passe par Vertex AI, sans clé.** L'assistant utilise les identifiants Google habituels. Vertex AI a refusé une partie des appels de ce projet récent (« eligible paid billing account ») : le même code peut donc utiliser l'API Gemini d'AI Studio si une clé `GEMINI_API_KEY` est définie dans la session, jamais dans le dépôt. L'évaluation du 17 décembre 2026 a été faite par ce moyen.
 - **Couverture** : les données disponibles couvrent 96 départements métropolitains.
 - **Un déclencheur externe.** Le planificateur intégré de GitHub Actions ne lançait pas les runs programmés de ce dépôt (aucun run en plus d'une heure de test, avec un workflow valide). Le pipeline est donc déclenché chaque matin par cron-job.org, via l'API GitHub, avec un jeton limité au lancement des workflows de ce seul dépôt.
 ## Structure du dépôt
@@ -110,7 +137,11 @@ La qualité est contrôlée à chaque run, et un test bloquant arrête le pipeli
 │   ├── extraire.py                  Téléchargement et écriture Parquet
 │   ├── charger.py                   Chargement dans BigQuery
 │   └── publier.py                   Relevé du jour publié sur GitHub Pages
-├── tests/                           Tests Python (extraction, relevé)
+├── assistant/
+│   ├── garde_fous.py                Contrôle du SQL généré avant exécution
+│   ├── assistant.py                 Question, SQL, exécution, réponse rédigée
+│   └── evaluation.py                16 questions de test et rapport
+├── tests/                           Tests Python (extraction, relevé, garde-fous, évaluation)
 ├── dbt/
 │   ├── models/staging/              Nettoyage et dédoublonnage
 │   ├── models/intermediate/         Étiquetage des prix
@@ -147,6 +178,9 @@ python -m ingestion.charger
 
 cd dbt
 dbt build
+
+cd ..
+python -m assistant "Quel est le prix moyen national du gazole aujourd'hui ?" --sql
 ```
 
 Le profil dbt local (`~/.dbt/profiles.yml`) se crée avec `dbt init` : méthode `oauth`, dataset `dbt_dev`, location `EU`.
@@ -165,7 +199,8 @@ En production, la même image tourne sur Cloud Run : `gcloud run jobs execute in
 
 ## Prochaines étapes
 
-- Ajouter un assistant qui répond en langage naturel aux questions sur les prix, en générant du SQL sur les marts.
+- Rendre l'assistant accessible sur une page web, avec un nombre de questions limité par jour pour maîtriser le coût.
+- Lancer l'évaluation de l'assistant automatiquement, et suivre son score dans le temps.
 
 ## Source des données
 
